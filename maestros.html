@@ -1,0 +1,500 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <title>Dashboard Maestro</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        input[type="number"]::-webkit-inner-spin-button,
+        input[type="number"]::-webkit-outer-spin-button {
+            -webkit-appearance: none;
+            margin: 0;
+        }
+        input[type="number"] {
+            -moz-appearance: textfield;
+        }
+    </style>
+</head>
+<body class="bg-gray-100">
+    <div class="max-w-7xl mx-auto p-6">
+        <h1 class="text-3xl font-bold mb-6">Panel del Maestro</h1>
+
+        <button onclick="logout()" class="bg-red-600 text-white px-3 py-1 rounded mb-4">Cerrar sesión</button>
+
+        <div class="mb-4">
+            <input type="text" id="buscadorEstudiantes" placeholder="Buscar estudiante por nombre..." class="w-full p-2 border rounded" />
+        </div>
+
+        <div id="mainContainer" class="space-y-6 mb-8"></div>
+
+        <div id="clasesContainer" class="mt-8 p-4 border rounded bg-white shadow-md">
+            <h2 class="text-2xl font-bold mb-4">Clases Asignadas</h2>
+            <div id="listaClases" class="space-y-2 mb-4"></div>
+            <button id="btnAgregarClase" class="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded transition duration-300">➕ Agregar Clase</button>
+        </div>
+        
+        <!-- Modal con selección de maestro -->
+        <div id="modalAgregarClase" class="fixed inset-0 bg-gray-600 bg-opacity-50 overflow-y-auto h-full w-full hidden">
+            <div class="relative top-20 mx-auto p-5 border w-96 shadow-lg rounded-md bg-white">
+                <h3 class="text-lg font-bold mb-4">Agregar Nueva Clase</h3>
+                <div class="space-y-4">
+                    <input type="text" id="inputNombreClase" placeholder="Nombre de la Clase" class="w-full p-2 border rounded" required>
+                    
+                    <select id="selectMaestro" class="w-full p-2 border rounded" required>
+                        <option value="">Seleccione Maestro</option>
+                    </select>
+                </div>
+                <div class="flex justify-end mt-4">
+                    <button onclick="guardarNuevaClase()" class="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded mr-2">Guardar</button>
+                    <button onclick="cerrarModal()" class="bg-gray-400 hover:bg-gray-500 text-white px-4 py-2 rounded">Cancelar</button>
+                </div>
+            </div>
+        </div>
+
+        <div id="notasContainer" class="mt-8 p-4 border rounded bg-white shadow-md hidden">
+            <h2 class="text-2xl font-bold mb-4">Notas del Estudiante: <span id="nombreEstudianteSeleccionado" class="text-blue-600"></span></h2>
+            <table id="tablaNotas" class="w-full border border-gray-300 text-sm">
+                <thead class="bg-gray-100">
+                    <tr>
+                        <th class="border p-2">Clase</th>
+                        <th class="border p-2">Parcial 1</th>
+                        <th class="border p-2">Parcial 2</th>
+                        <th class="border p-2">Parcial 3</th>
+                        <th class="border p-2">Parcial 4</th>
+                        <th class="border p-2">Examen</th>
+                        <th class="border p-2">Promedio Final</th>
+                        <th class="border p-2">Estado</th>
+                        <th class="border p-2">Acción</th>
+                    </tr>
+                </thead>
+                <tbody id="cuerpoTablaNotas"></tbody>
+            </table>
+        </div>
+        
+        <div id="asistenciasContainer" class="mt-8 p-4 border rounded bg-white shadow-md hidden">
+            <h2 class="text-2xl font-bold mb-4">Tomar Asistencia: <span id="nombreClaseAsistencia" class="text-blue-600"></span></h2>
+            <div class="mb-4">
+                <label for="fechaAsistencia" class="block text-sm font-medium text-gray-700">Fecha:</label>
+                <input type="date" id="fechaAsistencia" class="p-2 border rounded">
+            </div>
+            <div id="listaEstudiantesAsistencia"></div>
+            <button onclick="guardarAsistencias()" class="mt-4 bg-purple-600 hover:bg-purple-700 text-white px-4 py-2 rounded">💾 Guardar Asistencias</button>
+        </div>
+    </div>
+
+    <script>
+        const API = "http://localhost:3000/api";
+        const MAX_CLASES = 12;
+
+        let maestroLogueado = null;
+        let estudiantesGlobal = [];
+        let clasesMaestro = [];
+        let estudianteSeleccionado = null;
+
+        function logout() {
+            localStorage.removeItem("maestroLogueado");
+            window.location.href = "matricula.html";
+        }
+
+        document.addEventListener("DOMContentLoaded", async () => {
+            maestroLogueado = JSON.parse(localStorage.getItem("maestroLogueado"));
+            if (!maestroLogueado) {
+                alert("Debes iniciar sesión primero.");
+                window.location.href = "matricula.html";
+                return;
+            }
+
+            document.querySelector("h1").innerText = `Panel del Maestro: ${maestroLogueado.nombre}`;
+
+            await cargarEstudiantes();
+            await cargarClasesMaestro();
+
+            document.getElementById("btnAgregarClase").onclick = () => abrirModal();
+
+            document.getElementById("buscadorEstudiantes").addEventListener("input", (e) => {
+                const texto = e.target.value.toLowerCase();
+                const filtrados = estudiantesGlobal.filter(est => est.nombre.toLowerCase().includes(texto));
+                mostrarEstudiantes(filtrados);
+            });
+        });
+
+        // --- Estudiantes ---
+        async function cargarEstudiantes() {
+            try {
+                const res = await fetch(`${API}/maestros/${maestroLogueado.id}/estudiantes`);
+                if (!res.ok) throw new Error(`HTTP error! status: ${res.status}`);
+                estudiantesGlobal = await res.json();
+                mostrarEstudiantes(estudiantesGlobal);
+            } catch (error) {
+                console.error('Error al cargar estudiantes:', error);
+                alert('Error al cargar estudiantes.');
+            }
+        }
+
+        function mostrarEstudiantes(estudiantes) {
+            const container = document.getElementById("mainContainer");
+            container.innerHTML = "";
+            if (estudiantes.length === 0) {
+                container.innerHTML = "<p class='text-gray-600'>No se encontraron estudiantes asignados.</p>";
+                return;
+            }
+            estudiantes.forEach(est => {
+                const div = document.createElement("div");
+                div.className = "p-4 border rounded bg-white shadow-sm flex justify-between items-center";
+                div.innerHTML = `
+                    <div>
+                        <h3 class="text-lg font-semibold">${est.nombre}</h3>
+                        <p class="text-gray-600">Grado: ${est.grado} - Sección: ${est.seccion} - Jornada: ${est.jornada}</p>
+                    </div>
+                    <div>
+                         <button onclick="cargarNotasYAsistencias(${est.id}, '${est.nombre}')" class="bg-blue-500 hover:bg-blue-600 text-white px-3 py-1 rounded">📘 Ver Notas</button>
+                         <button onclick="cargarAsistencia(${est.id}, '${est.nombre}')" class="bg-purple-500 hover:bg-purple-600 text-white px-3 py-1 rounded">✅ Asistencia</button>
+                    </div>
+                `;
+                container.appendChild(div);
+            });
+        }
+
+        // --- Clases ---
+        async function cargarMaestros() {
+            try {
+                const res = await fetch(`${API}/maestros`);
+                if (!res.ok) throw new Error("Error al cargar maestros");
+                const maestros = await res.json();
+
+                const select = document.getElementById("selectMaestro");
+                select.innerHTML = '<option value="">Seleccione Maestro</option>';
+
+                maestros.forEach(m => {
+                    const opt = document.createElement("option");
+                    opt.value = m.id;
+                    opt.textContent = m.nombre;
+                    select.appendChild(opt);
+                });
+            } catch (err) {
+                console.error("Error al cargar maestros:", err);
+                alert("No se pudieron cargar los maestros.");
+            }
+        }
+
+        function abrirModal() {
+            cargarMaestros();
+            document.getElementById("modalAgregarClase").classList.remove("hidden");
+        }
+        
+        function cerrarModal() {
+            document.getElementById("modalAgregarClase").classList.add("hidden");
+        }
+
+        async function guardarNuevaClase() {
+            if (clasesMaestro.length >= MAX_CLASES) {
+                alert(`No puedes agregar más de ${MAX_CLASES} clases.`);
+                return;
+            }
+
+            const nombreClase = document.getElementById("inputNombreClase").value;
+            const maestroId = document.getElementById("selectMaestro").value;
+
+            if (!nombreClase || !maestroId) {
+                alert("Por favor complete todos los campos.");
+                return;
+            }
+
+            const nuevaClase = {
+    materia: nombreClase.trim(),
+    maestro_id: maestroId,               // maestro asignado
+    maestro_guia_id: maestroLogueado.id, // maestro guía
+    grado: maestroLogueado.grado,
+    seccion: maestroLogueado.seccion,
+    jornada: maestroLogueado.jornada
+};
+
+
+            try {
+                const res = await fetch(`${API}/clases`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify(nuevaClase)
+                });
+
+                if (res.ok) {
+                    alert("Clase agregada correctamente.");
+                    await cargarClasesMaestro();
+                    cerrarModal();
+                } else {
+                    const errorData = await res.json();
+                    throw new Error(errorData.message || 'Error al agregar la clase.');
+                }
+            } catch (error) {
+                console.error('Error al agregar la clase:', error);
+                alert(`Error al agregar la clase: ${error.message}`);
+            }
+        }
+
+        async function cargarClasesMaestro() {
+            try {
+                const res = await fetch(`${API}/maestros/${maestroLogueado.id}/clases`);
+                if (!res.ok) throw new Error(`HTTP error! status: ${res.status}`);
+                clasesMaestro = await res.json();
+                mostrarClasesMaestro(clasesMaestro);
+            } catch (error) {
+                console.error('Error al cargar clases:', error);
+                alert('Error al cargar las clases.');
+            }
+        }
+
+        function mostrarClasesMaestro(clases) {
+            const listaClases = document.getElementById("listaClases");
+            listaClases.innerHTML = "";
+
+            if (clases.length === 0) {
+                listaClases.innerHTML = "<p class='text-gray-600'>No tienes clases asignadas todavía.</p>";
+                return;
+            }
+
+            clases.forEach(clase => {
+                const div = document.createElement("div");
+                div.className = "p-2 border rounded bg-gray-50 flex justify-between items-center";
+                div.innerHTML = `
+                    <span>${clase.materia} (Grado: ${clase.grado}, Sección: ${clase.seccion}, Jornada: ${clase.jornada})</span>
+                    <button class="bg-red-500 hover:bg-red-600 text-white px-2 py-1 rounded" onclick="eliminarClase(${clase.id})">🗑️ Eliminar</button>
+                `;
+                listaClases.appendChild(div);
+            });
+        }
+
+        async function eliminarClase(claseId) {
+            if (!confirm("¿Estás seguro de eliminar esta clase?")) return;
+            try {
+                const res = await fetch(`${API}/clases/${claseId}`, { method: "DELETE" });
+                if (res.ok) {
+                    alert("Clase eliminada correctamente.");
+                    await cargarClasesMaestro();
+                } else {
+                    const errorData = await res.json();
+                    throw new Error(errorData.message || 'Error al eliminar la clase.');
+                }
+            } catch (error) {
+                console.error('Error al eliminar la clase:', error);
+                alert(`Error al eliminar la clase: ${error.message}`);
+            }
+        }
+
+        // --- Funciones de Notas ---
+        async function cargarNotasYAsistencias(estudianteId, estudianteNombre) {
+            estudianteSeleccionado = estudianteId;
+            document.getElementById("nombreEstudianteSeleccionado").innerText = estudianteNombre;
+            document.getElementById("notasContainer").classList.remove("hidden"); // Mostrar el contenedor de notas
+            document.getElementById("asistenciasContainer").classList.add("hidden"); // Ocultar el de asistencias
+
+            const tbody = document.getElementById("cuerpoTablaNotas");
+            tbody.innerHTML = "<tr><td colspan='9' class='text-center p-4'>Cargando notas...</td></tr>";
+
+            try {
+                // Obtener las notas del estudiante para todas las clases del maestro
+                const notasCompletas = {};
+                
+                for (const clase of clasesMaestro) {
+                    const resNotas = await fetch(`${API}/clases/${clase.id}/notas_estudiante/${estudianteId}`);
+                    if (resNotas.ok) {
+                        const data = await resNotas.json();
+                        if (data.length > 0) {
+                            const notasClase = {};
+                            data.forEach(n => {
+                                notasClase[n.parcial] = n.nota;
+                            });
+                            notasCompletas[clase.id] = notasClase;
+                        }
+                    }
+                }
+
+                tbody.innerHTML = ""; // Limpiar el mensaje de carga
+
+                if (clasesMaestro.length === 0) {
+                    tbody.innerHTML = "<tr><td colspan='9' class='text-center p-4'>Este maestro no tiene clases asignadas.</td></tr>";
+                    return;
+                }
+
+                clasesMaestro.forEach(clase => {
+                    const notasEstudiante = notasCompletas[clase.id] || {};
+
+                    const tr = document.createElement("tr");
+                    tr.innerHTML = `
+                        <td class="border p-2">${clase.materia}</td>
+                        <td class="border p-2"><input type="number" min="0" max="100" value="${notasEstudiante.parcial1 || 0}" id="p1-${estudianteId}-${clase.id}" class="w-16 border p-1 text-center"></td>
+                        <td class="border p-2"><input type="number" min="0" max="100" value="${notasEstudiante.parcial2 || 0}" id="p2-${estudianteId}-${clase.id}" class="w-16 border p-1 text-center"></td>
+                        <td class="border p-2"><input type="number" min="0" max="100" value="${notasEstudiante.parcial3 || 0}" id="p3-${estudianteId}-${clase.id}" class="w-16 border p-1 text-center"></td>
+                        <td class="border p-2"><input type="number" min="0" max="100" value="${notasEstudiante.parcial4 || 0}" id="p4-${estudianteId}-${clase.id}" class="w-16 border p-1 text-center"></td>
+                        <td class="border p-2"><input type="number" min="0" max="100" value="${notasEstudiante.examen || 0}" id="ex-${estudianteId}-${clase.id}" class="w-16 border p-1 text-center"></td>
+                        <td class="border p-2 font-bold" id="promedio-${estudianteId}-${clase.id}">0</td>
+                        <td class="border p-2 font-bold" id="estado-${estudianteId}-${clase.id}"></td>
+                        <td class="border p-2">
+                            <button onclick="guardarNotas(${estudianteId}, ${clase.id})" class="bg-blue-500 hover:bg-blue-600 text-white px-2 py-1 rounded transition duration-300">💾 Guardar</button>
+                        </td>
+                    `;
+                    tbody.appendChild(tr);
+
+                    // Calcular promedio y estado inicial
+                    calcularPromedioYEstado(estudianteId, clase.id);
+
+                    // Añadir eventos para recalcular al cambiar los inputs
+                    ["p1", "p2", "p3", "p4", "ex"].forEach(parcial => {
+                        document.getElementById(`${parcial}-${estudianteId}-${clase.id}`).addEventListener("input", () => calcularPromedioYEstado(estudianteId, clase.id));
+                    });
+                });
+
+            } catch (error) {
+                console.error('Error al cargar notas:', error);
+                tbody.innerHTML = `<tr><td colspan='9' class='text-center p-4 text-red-600'>Error al cargar notas: ${error.message}</td></tr>`;
+            }
+        }
+
+        function calcularPromedioYEstado(estudianteId, claseId) {
+            const p1 = parseFloat(document.getElementById(`p1-${estudianteId}-${claseId}`).value) || 0;
+            const p2 = parseFloat(document.getElementById(`p2-${estudianteId}-${claseId}`).value) || 0;
+            const p3 = parseFloat(document.getElementById(`p3-${estudianteId}-${claseId}`).value) || 0;
+            const p4 = parseFloat(document.getElementById(`p4-${estudianteId}-${claseId}`).value) || 0;
+            const examen = parseFloat(document.getElementById(`ex-${estudianteId}-${claseId}`).value) || 0;
+
+            const promedio = ((p1 + p2 + p3 + p4 + examen) / 5).toFixed(1); // Promedio de 5 componentes
+            document.getElementById(`promedio-${estudianteId}-${claseId}`).innerText = promedio;
+
+            const estadoElement = document.getElementById(`estado-${estudianteId}-${claseId}`);
+            if (promedio >= 70) { // Criterio de aprobación
+                estadoElement.innerText = "Aprobado";
+                estadoElement.className = "border p-2 font-bold text-green-600";
+            } else {
+                estadoElement.innerText = "Reprobado";
+                estadoElement.className = "border p-2 font-bold text-red-600";
+            }
+        }
+
+        async function guardarNotas(estudianteId, claseId) {
+            const parcial1 = parseFloat(document.getElementById(`p1-${estudianteId}-${claseId}`).value) || 0;
+            const parcial2 = parseFloat(document.getElementById(`p2-${estudianteId}-${claseId}`).value) || 0;
+            const parcial3 = parseFloat(document.getElementById(`p3-${estudianteId}-${claseId}`).value) || 0;
+            const parcial4 = parseFloat(document.getElementById(`p4-${estudianteId}-${claseId}`).value) || 0;
+            const examen = parseFloat(document.getElementById(`ex-${estudianteId}-${claseId}`).value) || 0;
+
+            try {
+                const res = await fetch(`${API}/clases/${claseId}/notas`, {
+                    method: "PUT",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                        estudiante_id: estudianteId,
+                        parcial1, parcial2, parcial3, parcial4, examen,
+                        maestro_id: maestroLogueado.id 
+                    })
+                });
+
+                if (res.ok) {
+                    alert("Notas guardadas correctamente.");
+                    calcularPromedioYEstado(estudianteId, claseId);
+                } else {
+                    const errorData = await res.json();
+                    throw new Error(errorData.message || 'Error al guardar notas.');
+                }
+            } catch (error) {
+                console.error('Error al guardar notas:', error);
+                alert(`Error al guardar notas: ${error.message}`);
+            }
+        }
+        
+        // --- Funciones de Asistencias ---
+        async function cargarAsistencia(estudianteId, estudianteNombre) {
+            estudianteSeleccionado = estudianteId;
+            document.getElementById("nombreClaseAsistencia").innerText = estudianteNombre;
+            document.getElementById("asistenciasContainer").classList.remove("hidden");
+            document.getElementById("notasContainer").classList.add("hidden");
+
+            const listaEstudiantes = document.getElementById("listaEstudiantesAsistencia");
+            listaEstudiantes.innerHTML = "<div>Cargando estudiantes...</div>";
+            
+            try {
+                // Filtramos los estudiantes que están en la misma clase que el seleccionado.
+                // Esto podría ser mejor si tuvieras un endpoint que filtre por clase, grado, etc.
+                const estudiante = estudiantesGlobal.find(e => e.id === estudianteId);
+                if (!estudiante) {
+                     listaEstudiantes.innerHTML = "<div class='text-red-600'>Estudiante no encontrado.</div>";
+                     return;
+                }
+                
+                const estudiantesClase = estudiantesGlobal.filter(est => 
+                    est.grado === estudiante.grado && 
+                    est.seccion === estudiante.seccion && 
+                    est.jornada === estudiante.jornada
+                );
+
+                listaEstudiantes.innerHTML = "";
+                estudiantesClase.forEach(est => {
+                    const div = document.createElement("div");
+                    div.className = "flex items-center mb-2";
+                    div.innerHTML = `
+                        <input type="checkbox" id="asistencia-${est.id}" class="h-4 w-4 text-purple-600 border-gray-300 rounded focus:ring-purple-500">
+                        <label for="asistencia-${est.id}" class="ml-2 text-gray-700">
+                            ${est.nombre} (${est.grado}, ${est.seccion}, ${est.jornada})
+                        </label>
+                    `;
+                    listaEstudiantes.appendChild(div);
+                });
+
+            } catch (error) {
+                console.error('Error al cargar estudiantes para asistencia:', error);
+                listaEstudiantes.innerHTML = `<div class="text-red-600">Error al cargar estudiantes.</div>`;
+            }
+        }
+
+       async function guardarAsistencias() {
+    const fecha = document.getElementById("fechaAsistencia").value;
+    const estudiante = estudiantesGlobal.find(e => e.id === estudianteSeleccionado);
+
+    // Buscar la clase que coincida con el maestro asignado y el grupo del estudiante
+    const clase = clasesMaestro.find(c => 
+        (c.maestro_asignado_id == maestroLogueado.id || c.maestro_id == maestroLogueado.id) &&
+        c.grado === estudiante.grado &&
+        c.seccion === estudiante.seccion &&
+        c.jornada === estudiante.jornada
+    );
+
+    if (!fecha || !clase) {
+        alert("Por favor, seleccione una fecha y asegúrese de que el maestro tiene una clase asignada para este grupo.");
+        return;
+    }
+
+    const estudiantes = document.querySelectorAll("#listaEstudiantesAsistencia input[type=checkbox]");
+    const asistenciasData = [];
+
+    estudiantes.forEach(input => {
+        const estudianteId = input.id.replace('asistencia-', '');
+        asistenciasData.push({
+            estudiante_id: estudianteId,
+            clase_id: clase.id,
+            fecha: fecha,
+            presente: input.checked ? 1 : 0
+        });
+    });
+
+    try {
+        const res = await fetch(`${API}/asistencias-multiple`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(asistenciasData)
+        });
+
+        if (res.ok) {
+            alert("Asistencias guardadas correctamente.");
+        } else {
+            const errorData = await res.json();
+            throw new Error(errorData.message || 'Error al guardar las asistencias.');
+        }
+    } catch (error) {
+        console.error("Error al guardar asistencias:", error);
+        alert(`Error al guardar asistencias: ${error.message}`);
+    }
+}
+
+ 
+    </script>
+    
+</body>
+</html>
